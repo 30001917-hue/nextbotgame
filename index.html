@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nextbot: The Office</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            user-select: none;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            z-index: 5;
+        }
+        #crosshair {
+            position: absolute;
+            top: 50%; left: 50%;
+            width: 4px; height: 4px;
+            background: rgba(255, 255, 255, 0.5);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+        }
+        #stamina-container {
+            position: absolute;
+            bottom: 30px; left: 30px;
+            width: 300px; height: 10px;
+            background: rgba(0, 0, 0, 0.5);
+            border: 2px solid #333;
+        }
+        #stamina-bar {
+            width: 100%; height: 100%;
+            background: #fff;
+            transition: width 0.1s linear, background-color 0.2s;
+        }
+        #blocker {
+            position: absolute;
+            width: 100%; height: 100%;
+            background-color: rgba(0,0,0,0.8);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 10;
+            pointer-events: auto;
+            color: white;
+        }
+        #instructions {
+            text-align: center;
+            cursor: pointer;
+            padding: 40px;
+            background: #111;
+            border: 1px solid #444;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+        }
+        h1 {
+            font-size: 3rem;
+            margin: 0 0 10px 0;
+            letter-spacing: 2px;
+        }
+        .subtitle { color: #888; margin-bottom: 30px; }
+        .keys { font-family: monospace; color: #ffeb3b; }
+        
+        #jumpscare {
+            display: none;
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            z-index: 20;
+            background-color: black;
+            background-size: contain;
+            background-position: center;
+            background-repeat: no-repeat;
+            pointer-events: auto;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-end;
+        }
+        #jumpscare h1 {
+            color: red;
+            font-size: 5rem;
+            text-shadow: 0 0 20px darkred;
+            margin-bottom: 50px;
+        }
+        .btn {
+            margin-bottom: 50px;
+            padding: 15px 30px;
+            background: red;
+            color: white;
+            border: none;
+            font-size: 1.5rem;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .btn:hover { background: darkred; }
+    </style>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+    <div id="ui-layer">
+        <div id="crosshair"></div>
+        <div id="stamina-container">
+            <div id="stamina-bar"></div>
+        </div>
+    </div>
+
+    <div id="blocker">
+        <div id="instructions">
+            <h1>NEXTBOT: OFFICE</h1>
+            <p class="subtitle">It knows where you are. Do not stop running.</p>
+            <p>
+                <span class="keys">WASD</span> to Move<br><br>
+                <span class="keys">SHIFT</span> to Sprint<br><br>
+                <span class="keys">MOUSE</span> to Look
+            </p>
+            <p style="margin-top: 30px; font-weight: bold;">CLICK TO SURVIVE</p>
+        </div>
+    </div>
+
+    <div id="jumpscare">
+        <h1>CAUGHT</h1>
+        <button class="btn" onclick="location.reload()">TRY AGAIN</button>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+        // --- Game State ---
+        let camera, scene, renderer, controls;
+        let nextbot, nextbotMaterial;
+        let lastTime = performance.now();
+        let gameActive = false;
+
+        // Player Stats
+        const velocity = new THREE.Vector3();
+        const direction = new THREE.Vector3();
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        let isSprinting = false;
+        let stamina = 100;
+        const maxStamina = 100;
+        const walkSpeed = 35.0;
+        const sprintSpeed = 70.0;
+        
+        // Audio
+        let audioCtx, chaseOsc, chaseLfo, chaseGain;
+        let jumpScareAudio;
+
+        // Office Map generation
+        const mapSize = 40;
+        const tileSize = 5;
+        const walls = [];
+        const lights = [];
+
+        init();
+        animate();
+
+        function createScaryFaceTexture() {
+            // Programmatically draw a terrifying Nextbot face
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            // Distorted background
+            ctx.fillStyle = '#1a1a1a';
+            ctx.fillRect(0, 0, 512, 512);
+
+            // Add noise
+            const imgData = ctx.getImageData(0, 0, 512, 512);
+            for(let i = 0; i < imgData.data.length; i += 4) {
+                const noise = Math.random() * 50;
+                imgData.data[i] += noise;
+                imgData.data[i+1] += noise;
+                imgData.data[i+2] += noise;
+            }
+            ctx.putImageData(imgData, 0, 0);
+
+            // Hollow Eyes
+            ctx.fillStyle = '#000';
+            ctx.beginPath(); ctx.ellipse(150, 200, 60, 80, 0, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(360, 200, 60, 80, 0, 0, Math.PI*2); ctx.fill();
+            
+            // Tiny glowing pupils
+            ctx.fillStyle = '#fff';
+            ctx.beginPath(); ctx.arc(150, 200, 5, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(360, 200, 5, 0, Math.PI*2); ctx.fill();
+
+            // Unnatural wide smile
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
